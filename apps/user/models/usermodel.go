@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/zeromicro/go-zero/core/stores/cache"
 	"github.com/zeromicro/go-zero/core/stores/sqlx"
@@ -25,7 +26,7 @@ type (
 )
 
 func (m *customUserModel) ListByIds(ctx context.Context, ids []string) ([]*User, error) {
-	query := fmt.Sprintf("select %s from %s where `id` in ('%s') ", userRows, m.table)
+	query := fmt.Sprintf("select %s from %s where `id` in ('%s') ", userRows, m.table, strings.Join(ids, ","))
 
 	var resp []*User
 	err := m.QueryRowsNoCacheCtx(ctx, &resp, query)
