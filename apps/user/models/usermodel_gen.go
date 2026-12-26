@@ -106,7 +106,7 @@ func (m *defaultUserModel) FindByPhone(ctx context.Context, phone string) (*User
 }
 
 func (m *defaultUserModel) ListByIds(ctx context.Context, ids []string) ([]*User, error) {
-	query := fmt.Sprintf("select %s from %s where `id` in ('%s') ", userRows, m.table)
+	query := fmt.Sprintf("select %s from %s where `id` in ('%s') ", userRows, m.table, strings.Join(ids, "','"))
 
 	var resp []*User
 	err := m.QueryRowsNoCacheCtx(ctx, &resp, query)
@@ -122,7 +122,7 @@ func (m *defaultUserModel) ListByName(ctx context.Context, name string) ([]*User
 	query := fmt.Sprintf("select %s from %s where `nickname` like ?", userRows, m.table)
 
 	var resp []*User
-	err := m.QueryRowsNoCacheCtx(ctx, &resp, query, fmt.Sprint(name, "%", name, "%"))
+	err := m.QueryRowsNoCacheCtx(ctx, &resp, query, fmt.Sprint("%", name, "%"))
 	switch err {
 	case nil:
 		return resp, nil
