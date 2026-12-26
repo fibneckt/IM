@@ -18,6 +18,8 @@ type (
 		UserId       string `json:"user_id,omitempty"`
 		ReqUid       string `json:"req_uid,omitempty"`
 		ReqMsg       string `json:"req_msg,omitempty"`
+		Nickname  string `json:"nickname,omitempty"`
+		Avatar    string `json:"avatar,omitempty"`
 		ReqTime      int64  `json:"req_time,omitempty"`
 		HandleResult int    `json:"handle_result,omitempty"`
 		HandleMsg    string `json:"handle_msg,omitempty"`

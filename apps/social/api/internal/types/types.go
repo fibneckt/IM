@@ -19,6 +19,7 @@ type FriendPutInHandleResp struct {
 }
 
 type FriendPutInListReq struct {
+	List []*FriendPutInReq `json:"list"`
 }
 
 type FriendPutInListResp struct {
@@ -38,6 +39,8 @@ type FriendRequests struct {
 	Id           int64  `json:"id,omitempty"`
 	UserId       string `json:"user_id,omitempty"`
 	ReqUid       string `json:"req_uid,omitempty"`
+	Nickname     string `json:"nickname"`
+    Avatar       string `json:"avatar"`
 	ReqMsg       string `json:"req_msg,omitempty"`
 	ReqTime      int64  `json:"req_time,omitempty"`
 	HandleResult int    `json:"handle_result,omitempty"`
