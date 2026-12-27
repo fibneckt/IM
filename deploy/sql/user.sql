@@ -1,4 +1,4 @@
-CREATE TABLE `users` (
+CREATE TABLE `user` (
          `Id` varchar(24) COLLATE utf8mb4_unicode_ci  NOT NULL ,
          `avatar` varchar(191) COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT '',
          `nickname` varchar(24) COLLATE utf8mb4_unicode_ci NOT NULL,
