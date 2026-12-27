@@ -100,7 +100,9 @@ func (s *Server) GetConns(uids ...string) []*Conn {
 
 	res := make([]*Conn, 0, len(uids))
 	for _, uid := range uids {
-		res = append(res, s.userToConn[uid])
+		if conn := s.userToConn[uid]; conn != nil {
+			res = append(res, s.userToConn[uid])
+		}
 	}
 	return res
 }
