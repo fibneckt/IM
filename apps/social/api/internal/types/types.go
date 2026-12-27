@@ -19,7 +19,6 @@ type FriendPutInHandleResp struct {
 }
 
 type FriendPutInListReq struct {
-	List []*FriendPutInReq `json:"list"`
 }
 
 type FriendPutInListResp struct {
