@@ -1,11 +1,11 @@
 Name: im.ws
-ListenOn: 0.0.0.0:10003
+ListenOn: 127.0.0.1:10003
 
 JwtAuth:
   AccessSecret: im.fibneckt
 
 Mongo:
-  Url: "mongodb://root:asdasd@127.0.0.1:27017"
+  Url: "mongodb://root:ImMongoDev123@127.0.0.1:27017/?authSource=admin"
   Db: im
 
 MsgChatTransfer:

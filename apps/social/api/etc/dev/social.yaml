@@ -1,6 +1,6 @@
 Name: social
 Host: 0.0.0.0
-Port: 8081
+Port: 8082
 
 SocialRpc:
   Etcd:
@@ -17,7 +17,7 @@ ImRpc:
   Etcd:
     Hosts:
       - 127.0.0.1:2379
-    Key: user.rpc
+    Key: im.rpc
 
 JwtAuth:
   AccessSecret: im.fibneckt

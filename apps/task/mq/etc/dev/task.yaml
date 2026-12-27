@@ -25,7 +25,7 @@ Redisx:
   Pass:
 
 Mongo:
-  Url: "mongodb://root:asdasd@127.0.0.1:27017"
+  Url: "mongodb://root:ImMongoDev123@127.0.0.1:27017/?authSource=admin"
   Db: im
 
 Ws:
