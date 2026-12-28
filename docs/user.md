@@ -884,4 +884,86 @@ func (l *DetailLogic) Detail(req *types.UserInfoReq) (resp *types.UserInfoResp, 
 
 ### 响应输出
 
-这个不想写
+#### 统一响应格式
+
+```go
+//pkg/resultx/httpResponse.go
+type Response struct {
+	Code int         `json:"code"`
+	Msg  string      `json:"msg"`
+	Data interface{} `json:"data"`
+}
+```
+
+#### 成功失败响应格式
+
+```go
+//pkg/resultx/httpResponse.go
+func Success(data interface{}) *Response {
+	return &Response{
+		Code: 200,
+		Msg:  "",
+		Data: data,
+	}
+}
+
+func Fail(code int, err string) *Response {
+	return &Response{
+		Code: code,
+		Msg:  err,
+		Data: nil,
+	}
+}
+```
+
+#### 成功失败响应封装
+
+成功时自定义响应处理器
+
+```go
+//pkg/resultx/httpResponse.go
+func OkHandler(_ context.Context, v interface{}) any {
+	return Success(v)
+}
+```
+
+失败时，RPC服务中，已经对业务错误进行了封装。但是api服务在调用RPC服务时，收到的错误可能转换为了gRPC的错误类型，因此需要对不同类型的错误进行处理，并记录其错误日志
+
+```go
+//pkg/resultx/httpResponse.go
+func ErrHandler(name string) func(ctx context.Context, err error) (int, any) {
+	return func(ctx context.Context, err error) (int, any) {
+		errcode := xerr.SERVER_COMMON_ERROR
+		errmsg := xerr.ErrMsg(errcode)
+
+		causeErr := errors.Cause(err)
+		if e, ok := causeErr.(*zrpcErr.CodeMsg); ok {
+			errcode = e.Code
+			errmsg = e.Msg
+		} else {
+			if gstatus, ok := status.FromError(causeErr); ok {
+				errcode = int(gstatus.Code())
+				errmsg = gstatus.Message()
+			}
+		}
+
+		// 日志记录
+		logx.WithContext(ctx).Errorf("【%s】 err %v", name, err)
+
+		return http.StatusBadRequest, Fail(errcode, errmsg)
+	}
+}
+```
+
+#### 注册全局响应器
+
+注册完成后，Handler层可以通过go-zero提供的响应方法输出结果时，可以调用自定义的处理函数
+
+```go
+//apps/user/api/user.go
+	httpx.SetErrorHandlerCtx(resultx.ErrHandler(c.Name))
+	httpx.SetOkHandler(resultx.OkHandler)
+
+```
+
+以上处理方式是为了在Handler层统一处理响应，这样Logic层只需要关心业务逻辑
