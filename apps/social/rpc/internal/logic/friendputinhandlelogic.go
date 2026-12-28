@@ -34,8 +34,6 @@ func NewFriendPutInHandleLogic(ctx context.Context, svcCtx *svc.ServiceContext) 
 }
 
 func (l *FriendPutInHandleLogic) FriendPutInHandle(in *social.FriendPutInHandleReq) (*social.FriendPutInHandleResp, error) {
-	// todo: add your logic here and delete this line
-
 	// 获取好友申请记录
 	friendReq, err := l.svcCtx.FriendRequestsModel.FindOne(l.ctx, int64(in.FriendReqId))
 	if err != nil {
@@ -64,8 +62,8 @@ func (l *FriendPutInHandleLogic) FriendPutInHandle(in *social.FriendPutInHandleR
 				UserId:    friendReq.UserId,
 				FriendUid: friendReq.ReqUid,
 			}, {
-				UserId:    friendReq.UserId,
-				FriendUid: friendReq.ReqUid,
+				UserId:    friendReq.ReqUid,
+				FriendUid: friendReq.UserId,
 			},
 		}
 
