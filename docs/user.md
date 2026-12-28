@@ -15,10 +15,7 @@
         - api
         - rpc
     - im
-- deploy 项目部署相关的信息，如部署的时候一些程序的配置，sql或dockfile(在这里dockfile暂时不用写，项目全部完成再慢慢写)
 - pkg 项目的公共工具目录
-- dockfile-compose.yml 同dockfile一样
-- Makefile 项目编译脚本工具(同dockfile一样)
 
 ## 构建项目
 
@@ -882,9 +879,9 @@ func (l *DetailLogic) Detail(req *types.UserInfoReq) (resp *types.UserInfoResp, 
 }
 ```
 
-### 响应输出
+## 响应输出
 
-#### 统一响应格式
+### 统一响应格式
 
 ```go
 //pkg/resultx/httpResponse.go
@@ -895,7 +892,7 @@ type Response struct {
 }
 ```
 
-#### 成功失败响应格式
+### 成功失败响应格式
 
 ```go
 //pkg/resultx/httpResponse.go
@@ -916,7 +913,7 @@ func Fail(code int, err string) *Response {
 }
 ```
 
-#### 成功失败响应封装
+### 成功失败响应封装
 
 成功时自定义响应处理器
 
