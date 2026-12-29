@@ -541,3 +541,546 @@ func (l *FriendPutInListLogic) FriendPutInList(req *types.FriendPutInListReq) (r
 }
 ```
 
+### 群业务
+
+#### rpc
+
+- 创建群聊
+
+这里先定义群成员的角色和入群方式，申请的处理结果沿用好友业务中的 `HandlerResult`。
+
+```go
+//pkg/constants/social.go
+// 群成员角色
+type GroupRoleLevel int
+
+const (
+	CreatorGroupRoleLevel GroupRoleLevel = iota + 1
+	ManagerGroupRoleLevel
+	AtLargeGroupRoleLevel
+)
+
+// 进群申请的方式： 1. 邀请， 2. 申请
+type GroupJoinSource int
+
+const (
+	InviteGroupJoinSource GroupJoinSource = iota + 1
+	PutInGroupJoinSource
+)
+```
+
+先生成群 ID，再通过事务将群信息写入 groups 表，同时将创建者作为群主写入 group_members 表。当前创建群聊时默认不需要入群验证（IsVerify 为 false）。
+
+```go
+//apps/social/rpc/internal/logic/groupcreatelogic.go
+func (l *GroupCreateLogic) GroupCreate(in *social.GroupCreateReq) (*social.GroupCreateResp, error) {
+
+	groups := &socialmodels.Groups{
+		Id:         wuid.GenUid(l.svcCtx.Config.Mysql.DataSource),
+		Name:       in.Name,
+		Icon:       in.Icon,
+		CreatorUid: in.CreatorUid,
+		//IsVerify:   true,
+		IsVerify: false,
+	}
+
+	err := l.svcCtx.GroupsModel.Trans(l.ctx, func(ctx context.Context, session sqlx.Session) error {
+		_, err := l.svcCtx.GroupsModel.Insert(l.ctx, session, groups)
+
+		if err != nil {
+			return errors.Wrapf(xerr.NewDBErr(), "insert group err %v req %v", err, in)
+		}
+
+		_, err = l.svcCtx.GroupMembersModel.Insert(l.ctx, session, &socialmodels.GroupMembers{
+			GroupId:   groups.Id,
+			UserId:    in.CreatorUid,
+			RoleLevel: int(constants.CreatorGroupRoleLevel),
+		})
+		if err != nil {
+			return errors.Wrapf(xerr.NewDBErr(), "insert group member err %v req %v", err, in)
+		}
+		return nil
+	})
+
+	return &social.GroupCreateResp{
+		Id: groups.Id,
+	}, err
+}
+```
+
+- 入群申请
+
+先判断用户是否已经加入该群，再查询是否存在入群申请记录。若两者都不存在，则根据群的验证设置和入群方式处理申请。
+
+1. 群不需要验证，直接通过申请。
+2. 群需要验证，用户主动申请或由普通群成员邀请时，先保存申请，等待审核。
+3. 群需要验证，但邀请人是群主或管理员时，直接通过申请。
+
+这里将保存申请和添加群成员分别封装为 `createGroupReq` 和 `createGroupMember`。直接通过时返回群 ID，等待审核时返回空响应。
+
+```go
+//apps/social/rpc/internal/logic/groupputinlogic.go
+func (l *GroupPutinLogic) GroupPutin(in *social.GroupPutinReq) (*social.GroupPutinResp, error) {
+	//  1. 普通用户申请 ： 如果群无验证直接进入
+	//  2. 群成员邀请： 如果群无验证直接进入
+	//  3. 群管理员/群创建者邀请：直接进入群
+
+	var (
+		inviteGroupMember *socialmodels.GroupMembers
+		userGroupMember   *socialmodels.GroupMembers
+		groupInfo         *socialmodels.Groups
+
+		err error
+	)
+
+	userGroupMember, err = l.svcCtx.GroupMembersModel.FindByGroudIdAndUserId(l.ctx, in.ReqId, in.GroupId)
+	if err != nil && err != socialmodels.ErrNotFound {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "find group member by groud id and  req id err %v, req %v, %v", err,
+			in.GroupId, in.ReqId)
+	}
+	if userGroupMember != nil {
+		return &social.GroupPutinResp{}, nil
+	}
+
+	groupReq, err := l.svcCtx.GroupRequestsModel.FindByGroupIdAndReqId(l.ctx, in.GroupId, in.ReqId)
+	if err != nil && err != socialmodels.ErrNotFound {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "find group req by groud id and user id err %v, req %v, %v", err,
+			in.GroupId, in.ReqId)
+	}
+	if groupReq != nil {
+		return &social.GroupPutinResp{}, nil
+	}
+
+	groupReq = &socialmodels.GroupRequests{
+		ReqId:   in.ReqId,
+		GroupId: in.GroupId,
+		ReqMsg: sql.NullString{
+			String: in.ReqMsg,
+			Valid:  true,
+		},
+		ReqTime: sql.NullTime{
+			Time:  time.Unix(in.ReqTime, 0),
+			Valid: true,
+		},
+		JoinSource: sql.NullInt64{
+			Int64: int64(in.JoinSource),
+			Valid: true,
+		},
+		InviterUserId: sql.NullString{
+			String: in.InviterUid,
+			Valid:  true,
+		},
+		HandleResult: sql.NullInt64{
+			Int64: int64(constants.NoHandlerResult),
+			Valid: true,
+		},
+	}
+
+	createGroupMember := func() {
+		if err != nil {
+			return
+		}
+		err = l.createGroupMember(in)
+	}
+
+	groupInfo, err = l.svcCtx.GroupsModel.FindOne(l.ctx, in.GroupId)
+	if err != nil {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "find group by groud id err %v, req %v", err, in.GroupId)
+	}
+
+	// 验证是否要验证
+	if !groupInfo.IsVerify {
+		// 不需要
+		defer createGroupMember()
+
+		groupReq.HandleResult = sql.NullInt64{
+			Int64: int64(constants.PassHandlerResult),
+			Valid: true,
+		}
+
+		return l.createGroupReq(groupReq, true)
+	}
+
+	// 验证进群方式
+	if constants.GroupJoinSource(in.JoinSource) == constants.PutInGroupJoinSource {
+		// 申请
+		return l.createGroupReq(groupReq, false)
+	}
+
+	inviteGroupMember, err = l.svcCtx.GroupMembersModel.FindByGroudIdAndUserId(l.ctx, in.InviterUid, in.GroupId)
+	if err != nil {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "find group member by groud id and user id err %v, req %v",
+			in.InviterUid, in.GroupId)
+	}
+
+	if constants.GroupRoleLevel(inviteGroupMember.RoleLevel) == constants.CreatorGroupRoleLevel || constants.
+		GroupRoleLevel(inviteGroupMember.RoleLevel) == constants.ManagerGroupRoleLevel {
+		// 是管理者或创建者邀请
+		defer createGroupMember()
+
+		groupReq.HandleResult = sql.NullInt64{
+			Int64: int64(constants.PassHandlerResult),
+			Valid: true,
+		}
+		groupReq.HandleUserId = sql.NullString{
+			String: in.InviterUid,
+			Valid:  true,
+		}
+		return l.createGroupReq(groupReq, true)
+	}
+	return l.createGroupReq(groupReq, false)
+
+}
+
+func (l *GroupPutinLogic) createGroupReq(groupReq *socialmodels.GroupRequests, isPass bool) (*social.GroupPutinResp, error) {
+
+	_, err := l.svcCtx.GroupRequestsModel.Insert(l.ctx, groupReq)
+	if err != nil {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "insert group req err %v req %v", err, groupReq)
+	}
+
+	if isPass {
+		return &social.GroupPutinResp{GroupId: groupReq.GroupId}, nil
+	}
+
+	return &social.GroupPutinResp{}, nil
+}
+
+func (l *GroupPutinLogic) createGroupMember(in *social.GroupPutinReq) error {
+	groupMember := &socialmodels.GroupMembers{
+		GroupId:     in.GroupId,
+		UserId:      in.ReqId,
+		RoleLevel:   int(constants.AtLargeGroupRoleLevel),
+		OperatorUid: in.InviterUid,
+	}
+	_, err := l.svcCtx.GroupMembersModel.Insert(l.ctx, nil, groupMember)
+	if err != nil {
+		return errors.Wrapf(xerr.NewDBErr(), "insert friend err %v req %v", err, groupMember)
+	}
+
+	return nil
+}
+```
+
+- 入群申请处理
+
+根据申请 ID 查询申请记录，已通过或已拒绝的申请不能重复处理。通过事务更新申请结果，若同意入群，则将申请人作为普通成员写入群成员表，并记录处理人的 ID。
+
+```go
+//apps/social/rpc/internal/logic/groupputinhandlelogic.go
+func (l *GroupPutInHandleLogic) GroupPutInHandle(in *social.GroupPutInHandleReq) (*social.GroupPutInHandleResp, error) {
+	groupReq, err := l.svcCtx.GroupRequestsModel.FindOne(l.ctx, int64(in.GroupReqId))
+	if err != nil {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "find friend req err %v req %v", err, in.GroupReqId)
+	}
+
+	switch constants.HandlerResult(groupReq.HandleResult.Int64) {
+	case constants.PassHandlerResult:
+		return nil, errors.WithStack(ErrGroupReqBeforePass)
+	case constants.RefuseHandlerResult:
+		return nil, errors.WithStack(ErrGroupReqBeforeRefuse)
+	}
+
+	groupReq.HandleResult = sql.NullInt64{
+		Int64: int64(in.HandleResult),
+		Valid: true,
+	}
+
+	err = l.svcCtx.GroupRequestsModel.Trans(l.ctx, func(ctx context.Context, session sqlx.Session) error {
+		if err := l.svcCtx.GroupRequestsModel.Update(l.ctx, session, groupReq); err != nil {
+			return errors.Wrapf(xerr.NewDBErr(), "update friend req err %v req %v", err, groupReq)
+		}
+
+		if constants.HandlerResult(groupReq.HandleResult.Int64) != constants.PassHandlerResult {
+			return nil
+		}
+
+		groupMember := &socialmodels.GroupMembers{
+			GroupId:     groupReq.GroupId,
+			UserId:      groupReq.ReqId,
+			RoleLevel:   int(constants.AtLargeGroupRoleLevel),
+			OperatorUid: in.HandleUid,
+		}
+		_, err = l.svcCtx.GroupMembersModel.Insert(l.ctx, session, groupMember)
+		if err != nil {
+			return errors.Wrapf(xerr.NewDBErr(), "insert friend err %v req %v", err, groupMember)
+		}
+
+		return nil
+	})
+
+	if constants.HandlerResult(groupReq.HandleResult.Int64) != constants.PassHandlerResult {
+		return &social.GroupPutInHandleResp{}, err
+	}
+	return &social.GroupPutInHandleResp{
+		GroupId: groupReq.GroupId,
+	}, err
+}
+```
+
+- 群列表
+
+先根据用户 ID 查询群成员表，取出该用户加入的所有群 ID，再批量查询群信息。
+
+```go
+//apps/social/rpc/internal/logic/grouplistlogic.go
+func (l *GroupListLogic) GroupList(in *social.GroupListReq) (*social.GroupListResp, error) {
+	userGroup, err := l.svcCtx.GroupMembersModel.ListByUserId(l.ctx, in.UserId)
+	if err != nil {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "list group member err %v req %v", err, in.UserId)
+	}
+	if len(userGroup) == 0 {
+		return &social.GroupListResp{}, nil
+	}
+
+	ids := make([]string, 0, len(userGroup))
+	for _, v := range userGroup {
+		ids = append(ids, v.GroupId)
+	}
+
+	groups, err := l.svcCtx.GroupsModel.ListByGroupIds(l.ctx, ids)
+	if err != nil {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "list group err %v req %v", err, ids)
+	}
+
+	var respList []*social.Groups
+	copier.Copy(&respList, &groups)
+
+	return &social.GroupListResp{
+		List: respList,
+	}, nil
+}
+```
+
+- 入群申请列表
+
+根据群 ID 查询尚未处理的入群申请，处理状态为 `NoHandlerResult`（handle_result = 1）。
+
+```go
+//apps/social/rpc/internal/logic/groupputinlistlogic.go
+func (l *GroupPutinListLogic) GroupPutinList(in *social.GroupPutinListReq) (*social.GroupPutinListResp, error) {
+	groupReqs, err := l.svcCtx.GroupRequestsModel.ListNoHandler(l.ctx, in.GroupId)
+	if err != nil {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "list group req err %v req %v", err, in.GroupId)
+	}
+
+	var respList []*social.GroupRequests
+	copier.Copy(&respList, groupReqs)
+
+	return &social.GroupPutinListResp{
+		List: respList,
+	}, nil
+}
+```
+
+- 群成员列表
+
+根据群 ID 查询群成员表，获取成员的用户 ID、群内角色等信息。
+
+```go
+//apps/social/rpc/internal/logic/groupuserslogic.go
+func (l *GroupUsersLogic) GroupUsers(in *social.GroupUsersReq) (*social.GroupUsersResp, error) {
+	groupMembers, err := l.svcCtx.GroupMembersModel.ListByGroupId(l.ctx, in.GroupId)
+	if err != nil {
+		return nil, errors.Wrapf(xerr.NewDBErr(), "list group member err %v req %v", err, in.GroupId)
+	}
+
+	var respList []*social.GroupMembers
+	copier.Copy(&respList, &groupMembers)
+
+	return &social.GroupUsersResp{
+		List: respList,
+	}, nil
+}
+```
+
+#### api
+
+- 创建群聊
+
+从上下文中获取当前用户的 ID 作为群主 ID，调用社交服务创建群聊。获取群 ID 后，再调用 IM 服务的 `CreateGroupConversation` 创建群会话。
+
+```go
+//apps/social/api/internal/logic/group/creategrouplogic.go
+func (l *CreateGroupLogic) CreateGroup(req *types.GroupCreateReq) (resp *types.GroupCreateResp, err error) {
+	uid := ctxdata.GetUid(l.ctx)
+
+	// 创建群
+	res, err := l.svcCtx.Social.GroupCreate(l.ctx, &socialclient.GroupCreateReq{
+		Name:       req.Name,
+		Icon:       req.Icon,
+		CreatorUid: uid,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	if res.Id == "" {
+		return nil, nil
+	}
+
+	// 建立会话
+	l.svcCtx.Im.CreateGroupConversation(l.ctx, &imclient.CreateGroupConversationReq{
+		GroupId:   res.Id,
+		CreatedId: uid,
+	})
+	return
+}
+```
+
+- 入群申请
+
+将当前用户作为申请人。若社交服务返回了群 ID，则调用 `SetUpUserConversation` 为当前用户建立群会话。这里传入了入群方式，但没有传入 rpc 判断邀请人身份所需的 `InviterUid`。
+
+```go
+//apps/social/api/internal/logic/group/groupputinlogic.go
+func (l *GroupPutInLogic) GroupPutIn(req *types.GroupPutInRep) (resp *types.GroupPutInResp, err error) {
+	uid := ctxdata.GetUid(l.ctx)
+
+	res, err := l.svcCtx.Social.GroupPutin(l.ctx, &socialclient.GroupPutinReq{
+		GroupId:    req.GroupId,
+		ReqId:      uid,
+		ReqMsg:     req.ReqMsg,
+		ReqTime:    req.ReqTime,
+		JoinSource: int32(req.JoinSource),
+	})
+
+	if res.GroupId == "" {
+		return nil, err
+	}
+
+	l.svcCtx.Im.SetUpUserConversation(l.ctx, &imclient.SetUpUserConversationReq{
+		SendId:   uid,
+		RecvId:   res.GroupId,
+		ChatType: int32(constants.GroupChatType),
+	})
+
+	return nil, err
+}
+```
+
+- 入群申请处理
+
+将当前用户的 ID 作为处理人 ID 传给社交服务。拒绝申请时直接返回，通过后再调用 IM 服务。
+
+注意，这里的 `SendId` 传入的是处理人的 ID，而 IM 服务根据 `SendId` 确定会话所属用户。要为申请人建立会话，还需要取得申请人的 ID。
+
+```go
+//apps/social/api/internal/logic/group/groupputinhandlelogic.go
+func (l *GroupPutInHandleLogic) GroupPutInHandle(req *types.GroupPutInHandleRep) (resp *types.GroupPutInHandleResp, err error) {
+	uid := ctxdata.GetUid(l.ctx)
+	res, err := l.svcCtx.Social.GroupPutInHandle(l.ctx, &socialclient.GroupPutInHandleReq{
+		GroupReqId:   req.GroupReqId,
+		GroupId:      req.GroupId,
+		HandleUid:    uid,
+		HandleResult: req.HandleResult,
+	})
+
+	if constants.HandlerResult(req.HandleResult) != constants.PassHandlerResult {
+		return
+	}
+
+	if res.GroupId == "" {
+		return nil, err
+	}
+
+	l.svcCtx.Im.SetUpUserConversation(l.ctx, &imclient.SetUpUserConversationReq{
+		SendId:   uid,
+		RecvId:   res.GroupId,
+		ChatType: int32(constants.GroupChatType),
+	})
+	return
+}
+```
+
+- 群列表
+
+从上下文中获取当前用户的 ID，调用社交服务查询该用户加入的群。
+
+```go
+//apps/social/api/internal/logic/group/grouplistlogic.go
+func (l *GroupListLogic) GroupList(req *types.GroupListRep) (resp *types.GroupListResp, err error) {
+
+	uid := ctxdata.GetUid(l.ctx)
+	list, err := l.svcCtx.Social.GroupList(l.ctx, &socialclient.GroupListReq{
+		UserId: uid,
+	})
+
+	if err != nil {
+		return nil, err
+	}
+
+	var respList []*types.Groups
+	copier.Copy(&respList, list.List)
+
+	return &types.GroupListResp{List: respList}, nil
+}
+```
+
+- 入群申请列表
+
+传入群 ID，获取该群待处理的入群申请列表。
+
+```go
+//apps/social/api/internal/logic/group/groupputinlistlogic.go
+func (l *GroupPutInListLogic) GroupPutInList(req *types.GroupPutInListRep) (resp *types.GroupPutInListResp, err error) {
+
+	list, err := l.svcCtx.Social.GroupPutinList(l.ctx, &socialclient.GroupPutinListReq{
+		GroupId: req.GroupId,
+	})
+
+	var respList []*types.GroupRequests
+	copier.Copy(&respList, list.List)
+
+	return &types.GroupPutInListResp{List: respList}, nil
+}
+```
+
+- 群成员列表
+
+社交服务返回的群成员信息中没有用户昵称和头像。这里先收集成员的用户 ID，调用用户服务批量查询用户信息，再以用户 ID 为键建立 map，将昵称和头像补充到对应的群成员信息中。
+
+```go
+//apps/social/api/internal/logic/group/groupuserlistlogic.go
+func (l *GroupUserListLogic) GroupUserList(req *types.GroupUserListReq) (resp *types.GroupUserListResp, err error) {
+
+	groupUsers, err := l.svcCtx.Social.GroupUsers(l.ctx, &socialclient.GroupUsersReq{
+		GroupId: req.GroupId,
+	})
+
+	// 还需要获取用户的信息
+	uids := make([]string, 0, len(groupUsers.List))
+	for _, v := range groupUsers.List {
+		uids = append(uids, v.UserId)
+	}
+
+	// 获取用户信息
+	userList, err := l.svcCtx.User.FindUser(l.ctx, &userclient.FindUserReq{Ids: uids})
+	if err != nil {
+		return nil, err
+	}
+
+	userRecords := make(map[string]*userclient.UserEntity, len(userList.User))
+	for i, _ := range userList.User {
+		userRecords[userList.User[i].Id] = userList.User[i]
+	}
+
+	respList := make([]*types.GroupMembers, 0, len(groupUsers.List))
+	for _, v := range groupUsers.List {
+
+		member := &types.GroupMembers{
+			Id:        int64(v.Id),
+			GroupId:   v.GroupId,
+			UserId:    v.UserId,
+			RoleLevel: int(v.RoleLevel),
+		}
+		if u, ok := userRecords[v.UserId]; ok {
+			member.Nickname = u.Nickname
+			member.UserAvatarUrl = u.Avatar
+		}
+		respList = append(respList, member)
+	}
+
+	return &types.GroupUserListResp{List: respList}, err
+}
+```
