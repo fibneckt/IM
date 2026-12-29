@@ -90,6 +90,7 @@ func (m *MsgReadTransfer) Consume(key, value string) error {
 		// 判断是否开启合并消息的处理
 		if m.svcCtx.Config.MsgReadHandler.GroupMsgReadHandler == GroupMsgReadHandlerAtTransfer {
 			m.push <- push
+			return nil
 		}
 
 		m.mu.Lock()
@@ -97,7 +98,7 @@ func (m *MsgReadTransfer) Consume(key, value string) error {
 
 		push.SendId = ""
 
-		if _, ok := m.groupMsgs[push.ConversationId]; !ok {
+		if _, ok := m.groupMsgs[push.ConversationId]; ok {
 			m.Infof("merge push %v", push.ConversationId)
 			m.groupMsgs[push.ConversationId].mergePush(push)
 		} else {
@@ -159,7 +160,6 @@ func (m *MsgReadTransfer) transfer() {
 
 		// 清空数据
 		m.mu.Lock()
-		//
 		if _, ok := m.groupMsgs[push.ConversationId]; ok && m.groupMsgs[push.ConversationId].IsIdle() {
 			m.groupMsgs[push.ConversationId].clear()
 			delete(m.groupMsgs, push.ConversationId)
