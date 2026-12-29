@@ -28,8 +28,6 @@ func NewGroupListLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GroupLi
 }
 
 func (l *GroupListLogic) GroupList(in *social.GroupListReq) (*social.GroupListResp, error) {
-	// todo: add your logic here and delete this line
-
 	userGroup, err := l.svcCtx.GroupMembersModel.ListByUserId(l.ctx, in.UserId)
 	if err != nil {
 		return nil, errors.Wrapf(xerr.NewDBErr(), "list group member err %v req %v", err, in.UserId)

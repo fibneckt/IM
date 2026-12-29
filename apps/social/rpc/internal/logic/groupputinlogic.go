@@ -30,8 +30,6 @@ func NewGroupPutinLogic(ctx context.Context, svcCtx *svc.ServiceContext) *GroupP
 }
 
 func (l *GroupPutinLogic) GroupPutin(in *social.GroupPutinReq) (*social.GroupPutinResp, error) {
-	// todo: add your logic here and delete this line
-
 	//  1. 普通用户申请 ： 如果群无验证直接进入
 	//  2. 群成员邀请： 如果群无验证直接进入
 	//  3. 群管理员/群创建者邀请：直接进入群
