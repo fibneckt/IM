@@ -6,9 +6,9 @@ import (
 	"IM/apps/task/mq/internal/svc"
 	"IM/apps/task/mq/mq"
 	"IM/pkg/bitmap"
+	"IM/pkg/constants"
 	"context"
 	"encoding/json"
-	"fmt"
 )
 
 type MsgChatTransfer struct {
@@ -16,7 +16,6 @@ type MsgChatTransfer struct {
 }
 
 func (m *MsgChatTransfer) Consume(key, value string) error {
-	fmt.Println("key:", key, "value:", value)
 
 	var (
 		data mq.MsgChatTransfer
@@ -28,14 +27,14 @@ func (m *MsgChatTransfer) Consume(key, value string) error {
 	}
 
 	// 记录数据
-	if err := m.addChatLog(ctx, &data); err != nil {
+	dataID, err := m.addChatLog(ctx, &data)
+	if err != nil {
 		return err
 	}
 
-	// 添加对群聊的支持
-
 	// 推送发送
 	return m.Transfer(ctx, &ws.Push{
+		MsgId:          dataID,
 		ConversationId: data.ConversationId,
 		ChatType:       data.ChatType,
 		SendId:         data.SendId,
@@ -54,7 +53,7 @@ func NewMsgChatTransfer(svc *svc.ServiceContext) *MsgChatTransfer {
 	}
 }
 
-func (m *MsgChatTransfer) addChatLog(ctx context.Context, data *mq.MsgChatTransfer) error {
+func (m *MsgChatTransfer) addChatLog(ctx context.Context, data *mq.MsgChatTransfer) (string, error) {
 	// 记录消息
 	chatLog := immodels.ChatLog{
 		ConversationId: data.ConversationId,
@@ -67,13 +66,15 @@ func (m *MsgChatTransfer) addChatLog(ctx context.Context, data *mq.MsgChatTransf
 		SendTime:       data.SendTime,
 	}
 
-	readRecords := bitmap.NewBitmap(0)
-	readRecords.Set(chatLog.SendId)
-	chatLog.ReadRecords = readRecords.Export()
+	if data.ChatType == constants.GroupChatType {
+		readRecords := bitmap.NewBitmap(0)
+		readRecords.Set(chatLog.SendId)
+		chatLog.ReadRecords = readRecords.Export()
+	}
 
 	err := m.svcCtx.ChatLogModel.Insert(ctx, &chatLog)
 	if err != nil {
-		return err
+		return "", err
 	}
-	return m.svcCtx.ConversationModel.UpdateMsg(ctx, &chatLog)
+	return chatLog.ID.Hex(), m.svcCtx.ConversationModel.UpdateMsg(ctx, &chatLog)
 }

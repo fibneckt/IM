@@ -153,7 +153,9 @@ func (s *Server) Close(conn *Conn) {
 	}
 
 	delete(s.connToUser, conn)
-	delete(s.userToConn, uid)
+	if s.userToConn[uid] == conn {
+		delete(s.userToConn, uid)
+	}
 
 	conn.Close()
 }
@@ -210,13 +212,24 @@ func (s *Server) handlerConn(conn *Conn) {
 
 		// 解析消息
 		var message Message
-		if err = json.Unmarshal(msg, &message); err != nil {
+		frame := struct {
+			*Message
+			Payload json.RawMessage `json:"data"`
+		}{Message: &message}
+		if err = json.Unmarshal(msg, &frame); err != nil {
 			s.Errorf("json unmarshal err %v, msg %v", err, string(msg))
 			s.Close(conn)
 			return
 		}
 
-		// todo: 给客户端回复一个ack告诉其收到消息
+		if raw := frame.Payload; len(raw) > 0 {
+			if message.Method == "push" {
+				message.Data = raw
+			} else if err = json.Unmarshal(raw, &message.Data); err != nil {
+				s.Send(NewErrMessage(err), conn)
+				continue
+			}
+		}
 
 		// 根据消息进行处理
 		if s.isAck(&message) {

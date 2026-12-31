@@ -3,6 +3,7 @@ package websocket
 import (
 	"encoding/json"
 	"net/url"
+	"sync"
 
 	"github.com/gorilla/websocket"
 )
@@ -17,6 +18,7 @@ type Client interface {
 }
 
 type client struct {
+	writeMu sync.Mutex
 	// 对应 websocket 连接
 	*websocket.Conn
 	// 连接服务的地址
@@ -26,6 +28,8 @@ type client struct {
 }
 
 func (c *client) Send(v any) error {
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err

@@ -5,58 +5,57 @@ import (
 	"IM/apps/im/ws/websocket"
 	"IM/apps/im/ws/ws"
 	"IM/pkg/constants"
-
-	"github.com/mitchellh/mapstructure"
+	"encoding/json"
+	"errors"
+	"strconv"
 )
 
-func Push(svc *svc.ServiceContext) websocket.HandlerFunc {
+func Push(_ *svc.ServiceContext) websocket.HandlerFunc {
 	return func(srv *websocket.Server, conn *websocket.Conn, msg *websocket.Message) {
-		var data ws.Push
-		if err := mapstructure.Decode(msg.Data, &data); err != nil {
-			srv.Errorf("decode push message failed: %v", err)
-			if sendErrr := srv.Send(websocket.NewErrMessage(err), conn); sendErrr != nil {
-				srv.Errorf("send error response failed: %v", sendErrr)
-			}
+		// 只接受 MQ 使用的系统 JWT，不信任请求体中的 form_id。
+		if conn.Uid != constants.REDIS_SYSTEM_ROOT_TOKEN {
+			srv.Send(websocket.NewErrMessage(errors.New("禁止调用内部推送")), conn)
 			return
 		}
-
-		switch data.ChatType {
-		case constants.SingleChatType:
-			single(srv, &data, data.RecvId)
-		case constants.GroupChatType:
-			group(srv, &data)
+		var p ws.Push
+		raw, ok := msg.Data.(json.RawMessage)
+		if !ok {
+			srv.Errorf("missing push payload")
+			return
 		}
-
+		if err := json.Unmarshal(raw, &p); err != nil {
+			srv.Errorf("decode push: %v", err)
+			return
+		}
+		send := func(uid string) {
+			if err := single(srv, &p, uid); err != nil {
+				srv.Errorf("push to %s: %v", uid, err)
+			}
+		}
+		switch p.ChatType {
+		case constants.SingleChatType:
+			send(p.RecvId)
+		case constants.GroupChatType:
+			for _, id := range p.RecvIds {
+				uid := id
+				srv.Schedule(func() { send(uid) })
+			}
+		}
 	}
 }
 
-// 私聊
-// 多线程下群聊
-func single(srv *websocket.Server, data *ws.Push, recvId string) error {
-	msg := websocket.NewMessage(data.ConversationId, &ws.Chat{
-		ConversationId: data.ConversationId,
-		ChatType: data.ChatType,
-		SendTime: data.SendTime,
-		Msg: ws.Msg{
-			MType: data.MType,
-			Content: data.Content,
-		},
+func single(srv *websocket.Server, p *ws.Push, uid string) error {
+	if p.ContentType == constants.ConetntMakeRead {
+		msg := websocket.NewMessage(p.SendId, ws.Receipt{ConversationId: p.ConversationId, ChatType: p.ChatType, ContentType: p.ContentType, ReadRecords: p.ReadRecords})
+		msg.Method = "conversation.markread"
+		return srv.SendByUserId(msg, uid)
+	}
+	msg := websocket.NewMessage(p.SendId, &ws.Chat{
+		MsgId: p.MsgId, SenderId: p.SendId, ResvId: p.RecvId,
+		ConversationId: p.ConversationId, ChatType: p.ChatType, SendTime: p.SendTime, SendTimeNs: strconv.FormatInt(p.SendTime, 10),
+		Msg: ws.Msg{MType: p.MType, Content: p.Content},
 	})
-	return srv.SendByUserId(msg, recvId)
-}
-
-func group(srv *websocket.Server, data *ws.Push) error {
-	for _, id := range data.RecvIds {
-		func(id string) {
-			srv.Schedule(func() {
-				if err := single(srv, data, id); err != nil {
-					srv.Errorf(
-						"group push failed, recvId: %s, err: %v",
-						id, err,
-					)
-				}
-			})
-		}(id)
-	}
-	return nil
+	msg.Id = p.MsgId
+	msg.Method = "conversation.chat"
+	return srv.SendByUserId(msg, uid)
 }

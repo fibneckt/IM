@@ -13,7 +13,10 @@ type (
 
 	// 对话
 	Chat struct {
-		ConversationId     string `mapstructure:"conversationId"`
+		MsgId              string                `json:"msgId"`
+		ContentType        constants.ContentType `json:"contentType"`
+		SendTimeNs         string                `json:"sendTimeNs"`
+		ConversationId     string                `mapstructure:"conversationId"`
 		constants.ChatType `mapstructure:"chatType"`
 		SenderId           string `mapstructure:"senderId"`
 		ResvId             string `mapstructure:"resvId"`
@@ -22,6 +25,7 @@ type (
 	}
 
 	Push struct {
+		MsgId              string `json:"msgId"`
 		ConversationId     string `mapstructure:"conversationId"`
 		constants.ChatType `mapstructure:"chatType"`
 		SendId             string `mapstructure:"sendId"`
@@ -42,3 +46,10 @@ type (
 		MsgIds             []string `mapstructure:"msgIds"`
 	}
 )
+
+type Receipt struct {
+	ConversationId string                `json:"conversationId"`
+	ChatType       constants.ChatType    `json:"chatType"`
+	ContentType    constants.ContentType `json:"contentType"`
+	ReadRecords    map[string]string     `json:"readRecords"`
+}

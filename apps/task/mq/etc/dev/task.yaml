@@ -39,5 +39,5 @@ SocialRPC:
 
 MsgReadHandler:
   GroupMsgReadHandler: 1
-  GroupMsgReadRecordDelayTime: 60
+  GroupMsgReadRecordDelayTime: 60 # 秒，首条回执开始计时
   GroupMsgReadRecordDelayCount: 2
