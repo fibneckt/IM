@@ -9,3 +9,9 @@ Etcd:
 Mongo:
   Url: "mongodb://root:ImMongoDev123@127.0.0.1:27017/?authSource=admin"
   Db: im
+
+SocialRpc:
+  Etcd:
+    Hosts:
+      - 127.0.0.1:2379
+    Key: social.rpc

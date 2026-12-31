@@ -58,10 +58,14 @@ message GetChatLogReq {
   int64 endSendTime = 3;
   int64 count = 4;
   string msgId = 5;
+  string userId = 6;
+  string cursorId = 7;
+  bool offline = 8;
 }
 
 message GetChatLogResp {
   repeated ChatLog List = 1;
+  bool hasMore = 2;
 }
 
 message SetUpUserConversationReq {
