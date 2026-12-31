@@ -6,6 +6,8 @@
 
 - 群业务
 
+好友关系和群成员关系保存在 MySQL。聊天记录和会话摘要由 [IM 服务](im服务.md) 保存在 MongoDB。用户登录后，Social API 从请求上下文取得用户 ID，客户端通过 WebSocket 获取会话列表和消息。
+
 ## 项目结构
 
 - apps 应用目录，记录相关服务信息
@@ -119,7 +121,7 @@ Etcd:
   Key: social.rpc
 
 Mysql:
-  DataSource: im_dev:ImDev123@tcp(127.0.0.1:3306)/im?charset=utf8mb4&parseTime=true&loc=UTC
+  DataSource: im_dev:<数据库密码>@tcp(127.0.0.1:3306)/im?charset=utf8mb4&parseTime=true&loc=UTC
 
 Cache:
   # redis
@@ -204,7 +206,7 @@ ImRpc:
     Key: im.rpc
 
 JwtAuth:
-  AccessSecret: im.fibneckt
+  AccessSecret: "<与 User RPC 一致的签名密钥>"
   AccessExpire: 8640000
 ```
 
@@ -247,6 +249,34 @@ func NewServiceContext(c config.Config) *ServiceContext {
 ```
 
 ## 业务实现
+
+### Social 和 IM 的调用关系
+
+| 业务 | 调用入口 | 处理过程 |
+| --- | --- | --- |
+| 创建群聊 | Social API → IM RPC | 创建群和群主成员记录后，用群 ID 建立个人会话 |
+| 获取会话列表 | IM RPC → Social RPC | GroupList 查询当前用户加入的群，合并个人会话和最新消息 |
+| 群聊发送和历史查询 | IM RPC → Social RPC | GroupUsers 核对当前用户的成员身份 |
+| 群消息和回执推送 | Task MQ → Social RPC | GroupUsers 取成员 ID，WS 按在线连接分发 |
+
+Social RPC 先启动并注册 social.rpc，IM RPC 再注册 im.rpc。Social API 和 IM WS 通过 etcd 发现 IM RPC。查询群列表时一个用户可以同时属于多个群，IN 查询需要为每个群 ID 绑定一个参数。
+
+```go
+// apps/social/socialmodels/groupsmodel_gen.go
+if len(ids) == 0 {
+    return []*Groups{}, nil
+}
+query := fmt.Sprintf("select %s from %s where `id` in (%s)",
+    groupsRows, m.table, strings.Repeat("?,", len(ids)-1)+"?")
+args := make([]any, len(ids))
+for i, id := range ids {
+    args[i] = id
+}
+var resp []*Groups
+err := m.QueryRowsNoCacheCtx(ctx, &resp, query, args...)
+```
+
+同一批群 ID 返回后，IM 的 conversation.list 以群 ID 作为会话 ID 和 targetId。群消息的 conversation.chat 请求中，resvId 也填写群 ID。具体消息结构见 [IM 服务的聊天业务](im服务.md#聊天业务)。
 
 ### 好友业务
 
@@ -963,7 +993,7 @@ func (l *GroupPutInLogic) GroupPutIn(req *types.GroupPutInRep) (resp *types.Grou
 
 将当前用户的 ID 作为处理人 ID 传给社交服务。拒绝申请时直接返回，通过后再调用 IM 服务。
 
-注意，这里的 `SendId` 传入的是处理人的 ID，而 IM 服务根据 `SendId` 确定会话所属用户。要为申请人建立会话，还需要取得申请人的 ID。
+当前审批接口传给 IM 的 SendId 是处理人 ID。申请人的群会话由 IM 查询 GroupList 时按实际成员关系补入，申请人首次发送群消息时再写入自己的个人会话条目。
 
 ```go
 //apps/social/api/internal/logic/group/groupputinhandlelogic.go
