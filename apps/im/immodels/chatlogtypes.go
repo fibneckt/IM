@@ -24,7 +24,6 @@ type ChatLog struct {
 	Status         int                `bson:"status"`
 	ReadRecords    []byte             `bson:"readRecords"`
 
-	// TODO: Fill your own fields
 	UpdateAt time.Time `bson:"updateAt,omitempty" json:"updateAt,omitempty"`
 	CreateAt time.Time `bson:"createAt,omitempty" json:"createAt,omitempty"`
 }

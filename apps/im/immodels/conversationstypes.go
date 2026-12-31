@@ -12,7 +12,6 @@ type Conversations struct {
 	UserId           string                   `bson:"userId"`
 	ConversationList map[string]*Conversation `bson:"conversationList"`
 
-	// TODO: Fill your own fields
 	UpdateAt time.Time `bson:"updateAt,omitempty" json:"updateAt,omitempty"`
 	CreateAt time.Time `bson:"createAt,omitempty" json:"createAt,omitempty"`
 }
