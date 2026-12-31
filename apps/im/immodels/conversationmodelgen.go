@@ -8,6 +8,7 @@ import (
 	"github.com/zeromicro/go-zero/core/stores/mon"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
 type conversationModel interface {
@@ -91,8 +92,8 @@ func (m *defaultConversationModel) UpdateMsg(ctx context.Context, chatLog *ChatL
 		bson.M{
 			// 更新会话总消息数
 			"$inc": bson.M{"total": 1},
-			"$set": bson.M{"msg": chatLog},
-		},
+			"$set": bson.M{"msg": chatLog, "chatType": chatLog.ChatType},
+		}, options.Update().SetUpsert(true),
 	)
 	return err
 }

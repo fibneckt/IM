@@ -41,12 +41,15 @@ func (m *defaultChatLogModel) ListByMsgIds(ctx context.Context, msgIds []string)
 	var data []*ChatLog
 	ids := make([]primitive.ObjectID, 0, len(msgIds))
 	for _, id := range msgIds {
-		oid, _ := primitive.ObjectIDFromHex(id)
+		oid, err := primitive.ObjectIDFromHex(id)
+		if err != nil {
+			return nil, ErrInvalidObjectId
+		}
 		ids = append(ids, oid)
 	}
 
 	filter := bson.M{"_id": bson.M{"$in": ids}}
-	err := m.conn.Find(ctx, filter, &data)
+	err := m.conn.Find(ctx, &data, filter)
 	switch err {
 	case nil:
 		return data, nil
@@ -62,7 +65,7 @@ func newDefaultChatLogModel(conn *mon.Model) *defaultChatLogModel {
 }
 
 func (m *defaultChatLogModel) Insert(ctx context.Context, data *ChatLog) error {
-	if !data.ID.IsZero() {
+	if data.ID.IsZero() {
 		data.ID = primitive.NewObjectID()
 		data.CreateAt = time.Now()
 		data.UpdateAt = time.Now()
