@@ -1,8 +1,12 @@
 package config
 
-import "github.com/zeromicro/go-zero/core/service"
+import (
+	"github.com/zeromicro/go-zero/core/service"
+	"github.com/zeromicro/go-zero/zrpc"
+)
 
 type Config struct {
+	ImRpc zrpc.RpcClientConf
 	service.ServiceConf
 
 	// 监听

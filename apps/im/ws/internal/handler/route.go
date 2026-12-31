@@ -10,6 +10,9 @@ import (
 
 func RegisterHandlers(srv *websocket.Server, svc *svc.ServiceContext) {
 	srv.AddRoutes([]websocket.Route{
+		{Method: "conversation.list", Handler: conversation.Query(svc)},
+		{Method: "conversation.history", Handler: conversation.Query(svc)},
+		{Method: "conversation.offline", Handler: conversation.Query(svc)},
 		{
 			Method:  "user.online",
 			Handler: user.OnLine(svc),
